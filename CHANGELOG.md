@@ -2,6 +2,15 @@
 
 <!--next-version-placeholder-->
 
+## v0.5.5 (2026-12-18)
+
+### Fix
+* **maintenance:** handle missing dashboards and normalize window updates
+
+### Build
+* **python:** support Python 3.15 (#7)
+* **python:** support Python 3.14 (#2)
+
 ## v0.5.4 (2026-01-29)
 
 ### Fix
