@@ -18,18 +18,18 @@ from edwh.helpers import (
     interactive_selected_radio_value,
 )
 from edwh.tasks import dc_config, get_hosts_for_service
-from invoke import Context
+from ewok import Context
 from termcolor import cprint
 
 from .dumpers import DEFAULT_PLAINTEXT, DEFAULT_STRUCTURED, SUPPORTED_FORMATS, dumpers
 from .helpers import first
-from .uptimerobot import MonitorType, UptimeRobotMonitor, uptime_robot
+from .uptimerobot import MonitorType, UptimeRobotMaintenanceWindow, UptimeRobotMonitor, uptime_robot
 
 YEAR_3000 = 32504504418
 
 
 @task(iterable=("monitor_ids",))
-def auto_add_to_dashboard(ctx: Context, monitor_ids: list[str | int], dashboard_id: int | str = None):
+def auto_add_to_dashboard(ctx: Context, monitor_ids: list[str | int], dashboard_id: int | str | None = None):
     """
     Add some monitors to a dashboard.
 
@@ -46,11 +46,14 @@ def auto_add_to_dashboard(ctx: Context, monitor_ids: list[str | int], dashboard_
         else:
             dashboard_id = interactive_selected_radio_value(dashboard_ids)
 
+    if not dashboard_id:
+        return
+
     edit_dashboard(ctx, dashboard_id, add_monitors=monitor_ids)
 
 
 @task()
-def auto_add(ctx: Context, directory: str = None, force: bool = False, quiet: bool = False):
+def auto_add(ctx: Context, directory: str | None = None, force: bool = False, quiet: bool = False):
     """
     Find domains based on traefik labels and add them (if desired).
 
@@ -103,7 +106,7 @@ def auto_add(ctx: Context, directory: str = None, force: bool = False, quiet: bo
         )
 
         indices = []
-        for url in to_add:
+        for url in to_add or []:
             if url in existing_domains:
                 # no need to re-add!
                 continue
@@ -419,17 +422,23 @@ def dashboard(_: Context, dashboard_id: str, fmt: SUPPORTED_FORMATS = DEFAULT_ST
     :param fmt: Output format (plaintext, json or yaml)
     """
     dashboard_info = uptime_robot.get_psp(dashboard_id)
-    data = {"dashboard": dashboard_info}
+    data: dict[str, typing.Any] = {"dashboard": dashboard_info}
     if dashboard_info:
         # resolve monitor names
-        dashboard_info["monitors"] = uptime_robot.get_monitors(monitor_ids=dashboard_info["monitors"])
+        data["dashboard"] = {
+            **dashboard_info,
+            "monitors": uptime_robot.get_monitors(monitor_ids=dashboard_info.get("monitors", [])),
+        }
 
     dumpers[fmt](data)
 
 
 @task(iterable=("add_monitors",))
 def edit_dashboard(
-    _: Context, dashboard_id: int, friendly_name: str = None, add_monitors: typing.Iterable[int | str] = ()
+    _: Context,
+    dashboard_id: int | str,
+    friendly_name: str | None = None,
+    add_monitors: typing.Iterable[int | str] = (),
 ):
     """
     Select monitors to add to A dashboard.
@@ -456,13 +465,16 @@ def edit_dashboard(
         f"Which monitors should be shown on the dashboard '{friendly_name}'?",
         selected=selected,
     )
+    if new_monitors is None:
+        return
 
-    if sorted(new_monitors) == sorted(dashboard_info["monitors"]):
+    new_monitor_ids = [int(_) for _ in new_monitors]
+    if sorted(new_monitor_ids) == sorted(dashboard_info["monitors"]):
         cprint("List of monitors is the same as before, exiting.", color="yellow", file=sys.stderr)
         return
 
     dashboard_info["friendly_name"] = friendly_name
-    dashboard_info["monitors"] = new_monitors
+    dashboard_info["monitors"] = new_monitor_ids
 
     if uptime_robot.edit_psp(
         dashboard_id,
@@ -488,7 +500,7 @@ def defer(callback: typing.Callable[[], None]):
 
 
 @task
-def maintenance(c: Context, friendly_name: str, duration: int = 60, dashboard_id: int | str = None):
+def maintenance(c: Context, friendly_name: str, duration: int = 60, dashboard_id: int | str | None = None):
     """
     Start a new maintenance window.
 
@@ -515,11 +527,19 @@ def maintenance(c: Context, friendly_name: str, duration: int = 60, dashboard_id
 
     # Get the monitors of the dashboard
     dashboard = uptime_robot.get_psp(idx=dashboard_id)
+    if not dashboard:
+        cprint(f"{dashboard_id} is not a valid dashboard_id.", color="red")
+        return
+
     dashboard_monitors = dashboard.get("monitors", [])
 
     # add the maintenance window to all the monitors.
     for monitor_id in dashboard_monitors:
         monitor = uptime_robot.get_monitor(monitor_id=monitor_id, mwindows=1)
+        if not monitor:
+            cprint(f"Monitor {monitor_id} not found", color="red")
+            continue
+
         edit_status = uptime_robot.monitor_change_mwindows(monitor_data=monitor, to_add=[str(window_id)])
         if edit_status:
             cprint(
@@ -538,7 +558,8 @@ def maintenance(c: Context, friendly_name: str, duration: int = 60, dashboard_id
     # 4 wait for user to do maintenance
     try:
         input(
-            "Press enter to end the maintenance window. Press Ctrl-D to exit but keep the maintenance window open for the specified duration. "
+            "Press enter to end the maintenance window. "
+            "Press Ctrl-D to exit but keep the maintenance window open for the specified duration. "
         )
     except EOFError:
         # ctrl-d pressed, keep window open:
@@ -553,7 +574,7 @@ def maintenance(c: Context, friendly_name: str, duration: int = 60, dashboard_id
 @task
 def maintenances(_: Context):
     """Show all maintenance windows."""
-    cprint(f"Active maintenance windows:", color="blue")
+    cprint("Active maintenance windows:", color="blue")
     print(uptime_robot.get_m_windows())
 
 
@@ -597,6 +618,8 @@ def add_dashboard_to_maintenance(_: Context, maintenance_id: int, dashboard_id: 
     """
     # Get dashboard data.
     dashboard_id = dashboard_id or uptime_robot.interactive_monitor_selector(allow_empty=False)
+    if not dashboard_id:
+        return
 
     dashboard_data = uptime_robot.get_psp(idx=dashboard_id)
     if not dashboard_data:
@@ -613,6 +636,10 @@ def add_dashboard_to_maintenance(_: Context, maintenance_id: int, dashboard_id: 
     for monitor_id in dashboard_monitors:
         # Get the monitor data
         current_monitor = uptime_robot.get_monitor(monitor_id=monitor_id, mwindows=1)
+        if not current_monitor:
+            cprint(f"Monitor {monitor_id} not found", color="red")
+            continue
+
         edit_status = uptime_robot.monitor_change_mwindows(monitor_data=current_monitor, to_add=[str(maintenance_id)])
         if edit_status:
             cprint(
@@ -674,7 +701,7 @@ def unmaintenance(_: Context, window: int | str):
     def remove_maintenance_window(window_id: int):
         m_window = uptime_robot.get_m_window(window_id)
         # Pause the mwindow if it is not already paused
-        if m_window["status"] != 0:
+        if m_window and m_window["status"] != 0:
             m_window["status"] = 0
             m_window["start_time"] = YEAR_3000
             uptime_robot.edit_m_window(new_data=m_window)
@@ -693,9 +720,8 @@ def unmaintenance(_: Context, window: int | str):
         return cprint("No active maintenance windows found.", color="red")
 
     for active_maintenance_window in window_data:  # loop through the active maintenance windows in window_data.
-        if str(active_maintenance_window["id"]) == str(window):  # If the id matches the user input.
-            return remove_maintenance_window(active_maintenance_window["id"])
-        elif active_maintenance_window["friendly_name"] == window:  # If the friendly name matches the user input.
+        # If the id or the friendly name matches the user input:
+        if str(active_maintenance_window["id"]) == str(window) or active_maintenance_window["friendly_name"] == window:
             return remove_maintenance_window(active_maintenance_window["id"])
 
     cprint(f"No maintenance window {window} found.", color="red")
@@ -708,11 +734,11 @@ def unmaintenance_all(_: Context):
     if verification:
         cprint(f"Removed {uptime_robot.clean_maintenance_windows()} one-time maintenance windows.", color="green")
     else:
-        cprint(f"Removal aborted.", color="red")
+        cprint("Removal aborted.", color="red")
 
 
 @task
-def toggle_maintenance(_: Context, mwindow_id: int, status: int = None):
+def toggle_maintenance(_: Context, mwindow_id: int, status: int | str | None = None):
     """
     Activate or pauze a maintenance window.
 
@@ -724,18 +750,18 @@ def toggle_maintenance(_: Context, mwindow_id: int, status: int = None):
      If not provided status will switch where 0 is paused and 1 is active.
     """
 
-    def pauze_maintenance():
+    def pauze_maintenance(window_data: UptimeRobotMaintenanceWindow):
         window_data["status"] = 0
         window_data["start_time"] = YEAR_3000
         edit_status = uptime_robot.edit_m_window(new_data=window_data)
         if edit_status:
             return cprint(f"Paused: {mwindow_id}", color="yellow")
 
-    def activate_maintenance():
+    def activate_maintenance(window_data: UptimeRobotMaintenanceWindow):
         window_data["status"] = 1
-        window_data["start_time"] = (
-            int(datetime.now().timestamp()) + 1
-        )  # Sometimes activating the window gives an error where the passed value is one second too late for the api therefore +1 sec
+        # Sometimes activating the window gives an error where the passed value is one second too late for the api,
+        # therefore +1 sec
+        window_data["start_time"] = int(datetime.now().timestamp()) + 1
         edit_status = uptime_robot.edit_m_window(new_data=window_data)
         if edit_status:
             return cprint(f"Activated: {mwindow_id}", color="green")
@@ -745,19 +771,19 @@ def toggle_maintenance(_: Context, mwindow_id: int, status: int = None):
     if not window_data:
         return cprint(f"No maintenance window {mwindow_id} found.", color="red")
 
-    match status:
+    match None if status is None else str(status):
         case "0":
             if window_data.get("status") == 0:
                 return cprint("Maintenance window already pauzed.", color="blue")
             else:
-                return pauze_maintenance()
+                return pauze_maintenance(window_data)
         case "1":
             if window_data.get("status") == 1:
                 return cprint("Maintenance window already active.", color="blue")
             else:
-                return activate_maintenance()
+                return activate_maintenance(window_data)
         case _:
             if window_data.get("status") == 0:
-                return activate_maintenance()
+                return activate_maintenance(window_data)
             else:
-                return pauze_maintenance()
+                return pauze_maintenance(window_data)

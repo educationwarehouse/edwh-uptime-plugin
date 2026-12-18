@@ -74,6 +74,7 @@ class UptimeRobotMaintenanceWindow(typing.TypedDict, total=False):
     duration: int
     status: int
     friendly_name: str
+    start_time: int
 
 
 class UptimeRobotResponse(typing.TypedDict, total=False):
@@ -111,7 +112,7 @@ class UptimeRobotMonitor(typing.TypedDict, total=False):
     timeout: NotRequired[int]
     status: NotRequired[int]
     create_datetime: NotRequired[int]
-    mwindows: NotRequired[list[UptimeRobotMaintenanceWindow]] | str
+    mwindows: NotRequired[list[UptimeRobotMaintenanceWindow] | str]
 
 
 class MonitorType(enum.Enum):
@@ -151,7 +152,7 @@ class UptimeRobot:
             warnings.warn("Uptime Robot API key empty - can't perform requests!")
         return result
 
-    def set_verbosity(self, verbose: bool = None) -> None:
+    def set_verbosity(self, verbose: bool | None = None) -> None:
         if verbose is None:
             verbose = edwh.get_env_value("IS_DEBUG", "0") == "1"
 
@@ -213,7 +214,7 @@ class UptimeRobot:
         return resp.get("account", {})
 
     def get_monitors(
-        self, search: str = "", monitor_ids: typing.Iterable[str | int] = (), mwindows=False
+        self, search: str = "", monitor_ids: typing.Collection[str | int] = (), mwindows=False
     ) -> list[UptimeRobotMonitor]:
         """
         Return all monitors as a list.
@@ -236,7 +237,7 @@ class UptimeRobot:
 
         return result
 
-    def get_monitor(self, monitor_id: str, mwindows=False) -> Optional[UptimeRobotMonitor]:
+    def get_monitor(self, monitor_id: str | int, mwindows=False) -> Optional[UptimeRobotMonitor]:
         if monitors := self.get_monitors(monitor_ids=[monitor_id], mwindows=mwindows):
             return monitors[0]
 
@@ -279,7 +280,7 @@ class UptimeRobot:
     # def delete_alert_contact(self, contact_id):
     #     return self._post("deleteAlertContact", input_data={"contact_id": contact_id})
     #
-    def get_m_windows(self, mwindow_id: typing.Iterable[str | int] = ()) -> list[UptimeRobotMaintenanceWindow] | None:
+    def get_m_windows(self, mwindow_id: typing.Collection[str | int] = ()) -> list[UptimeRobotMaintenanceWindow] | None:
         """
         Return all maintenance windows as a dict.
         """
@@ -304,7 +305,13 @@ class UptimeRobot:
 
         return None
 
-    def new_maintenance_window(self, friendly_name: str, start_time: dt.datetime, type: str | int, **window_data):
+    def new_maintenance_window(
+        self,
+        friendly_name: str,
+        start_time: dt.datetime,
+        type: str | int,  # noqa: A002 - matches the API field name
+        **window_data,
+    ):
         window_type = {
             "once": 1,
             "daily": 2,
@@ -344,9 +351,9 @@ class UptimeRobot:
     def get_psps(self) -> list[UptimeRobotDashboard]:
         resp = self._post("getPSPs")
 
-        return resp.get("psps")
+        return resp.get("psps") or []
 
-    def get_psp(self, idx: str) -> UptimeRobotDashboard | None:
+    def get_psp(self, idx: str | int) -> UptimeRobotDashboard | None:
         resp = self._post("getPSPs", psps=str(idx))
 
         psps = resp.get("psps")
@@ -356,7 +363,7 @@ class UptimeRobot:
     # def new_psp(self, psp_data):
     #     return self._post("newPSP", input_data=psp_data)
 
-    def edit_psp(self, psp_id: str, monitors: list[str | int], **kwargs: typing.Any) -> bool:
+    def edit_psp(self, psp_id: str | int, monitors: typing.Iterable[str | int], **kwargs: typing.Any) -> bool:
         data = {"id": psp_id, "monitors": self.format_list(monitors), **kwargs}
         resp = self._post("editPSP", **data)
         return str(resp.get("psp", {}).get("id")) == str(psp_id)
@@ -371,15 +378,20 @@ class UptimeRobot:
         Add or remove mwindows for a specific monitor.
         """
         monitor_id = monitor_data["id"]
-        mwindows = monitor_data["mwindows"]
-        mwindow_ids = {str(mwindow["id"]) for mwindow in mwindows}
+        mwindows = monitor_data.get("mwindows") or []
+        if isinstance(mwindows, str):
+            # already in xx-xx-xx format
+            mwindow_ids = {_ for _ in mwindows.split("-") if _}
+        else:
+            mwindow_ids = {str(mwindow["id"]) for mwindow in mwindows}
         mwindow_ids |= set(to_add)
         mwindow_ids -= set(to_remove)
 
-        # Add the mwindow_ids to a xx-xx-xx format and add this to the monitor mwindows
-        monitor_data["mwindows"] = "-".join(mwindow_ids)  # Join the m_window_ids set by "-"
-        monitor_data.pop("id", None)  # Delete the id. Otherwise, it is sent double.
-        return self.edit_monitor(monitor_id=monitor_id, new_data=monitor_data)
+        # Leave out the id, otherwise it is sent double.
+        new_data: AnyDict = {key: value for key, value in monitor_data.items() if key != "id"}
+        # Add the mwindow_ids in a xx-xx-xx format to the monitor mwindows
+        new_data["mwindows"] = "-".join(mwindow_ids)
+        return self.edit_monitor(monitor_id=monitor_id, new_data=new_data)
 
     def interactive_monitor_selector(self, allow_empty=True):
         # auto pick or ask:
