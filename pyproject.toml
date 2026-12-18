@@ -6,7 +6,7 @@ build-backend = "uv_build"
 name = "edwh-uptime-plugin"
 description = 'UptimeRobot plugin for `edwh`'
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license-expression = "MIT"
 keywords = ["edwh"]
 authors = [
@@ -16,16 +16,17 @@ authors = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Programming Language :: Python",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
 ]
 dependencies = [
     'edwh>=0.38.0',
+    'ewok',
     'yayarl',
     'termcolor',
     'tomli-w',
@@ -35,10 +36,10 @@ version = "0.5.4"
 
 [project.optional-dependencies]
 dev = [
-    "black",
-    "isort",
     "pytest",
     "pytest-cov",
+    "ruff",
+    "ty",
 ]
 
 [project.urls]
@@ -99,31 +100,8 @@ fix = "patch"
 perf = "patch"
 refactor = "patch"
 
-[tool.su6]
-# every checker:
-directory = "src"
-# 'all' and 'fix':
-include = []
-exclude = []
-# 'all':
-stop-after-first-failure = false
-# pytest:
-coverage = 100
-badge = false
-# --format json indent
-json-indent = 4
-
-[tool.black]
-target-version = ["py310"]
-line-length = 120
-skip-string-normalization = false
-
-[tool.isort]
-profile = "black"
-extend_skip_glob = ["*.bak/*"]
-
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 120
 extend-exclude = ["*.bak/", "venv*/"]
 
@@ -141,6 +119,7 @@ select = [
     # "COM", # comma's - NO: annoying
     # "PTH", # use pathlib - NO: annoying
     "RUF", # ruff rules
+    "I", # import sorting
 ]
 unfixable = [
     # Don't touch unused imports
@@ -179,9 +158,3 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
 ]
-
-[tool.mypy]
-python_version = "3.10"
-
-# `some: int = None` looks nicer than `some: int | None = None` and pycharm still understands it
-no_implicit_optional = false  # I guess 'strict_optional' should be true, but disable this one because it's double!

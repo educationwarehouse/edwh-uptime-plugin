@@ -7,6 +7,6 @@ from .uptimerobot import UptimeRobot, uptime_robot
 
 __all__ = [
     "UptimeRobot",  # cls
-    "uptime_robot",  # default instance
     "tasks",
+    "uptime_robot",  # default instance
 ]

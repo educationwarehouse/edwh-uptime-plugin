@@ -1,9 +1,7 @@
 import typing
 
-T = typing.TypeVar("T")
 
-
-def first(somedict: dict[typing.Hashable, T]) -> T:
+def first[K: typing.Hashable](somedict: dict[K, typing.Any]) -> K:
     """
     Get the first key of a dictionary.
     """

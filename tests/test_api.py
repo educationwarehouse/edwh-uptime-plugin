@@ -10,16 +10,17 @@ from src.edwh_uptime_plugin.uptimerobot import uptime_robot as illegal
 REQUIRED_NAME = edwh.get_env_value("REQUIRED_NAME", "EDWH-pytest")
 
 # global safety measure:
-pytest.allowed_apikey = None
+allowed_apikey: str | None = None
 
 
 # FIXME: Note - Free Plans rate limits: 10 requests/minute
 
 
 def new_safe_uptimerobot():
+    global allowed_apikey
     instance = UptimeRobot()
 
-    account = instance.get_account_details()
+    account = instance.get_account_details() or {}
     if account.get("firstname", "") != REQUIRED_NAME:
         warnings.warn(
             f"!!! INVALID API KEY, EXIT NOW TO PREVENT UPDATING ACTUAL DATA !!! "
@@ -28,7 +29,7 @@ def new_safe_uptimerobot():
         )
         exit(1)
 
-    pytest.allowed_apikey = instance._api_key
+    allowed_apikey = instance._api_key
     return instance
 
 
@@ -39,9 +40,9 @@ def uptime_robot():
     """
     illegal._api_key = "<DON'T USE ME>"
 
-    if pytest.allowed_apikey:
+    if allowed_apikey:
         instance = UptimeRobot()
-        instance._api_key = pytest.allowed_apikey
+        instance._api_key = allowed_apikey
         yield instance
 
         return
@@ -72,7 +73,8 @@ def test_001_prevent_horrors():
 
 
 # continue testing on proper test instance:
-def test_simple(uptime_robot, clean_uptimerobot):
+@pytest.mark.usefixtures("clean_uptimerobot")
+def test_simple(uptime_robot):
     # add one + check
     idx = uptime_robot.new_monitor("Monitor 1", "https://first.monitor/")
     assert idx
